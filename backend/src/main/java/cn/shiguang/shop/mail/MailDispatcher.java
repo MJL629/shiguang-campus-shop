@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 public class MailDispatcher {
   private final JdbcClient jdbc;
   private final JavaMailSender mail;
+  private final DemoMailbox demo;
   private final String from;
   private final String mode;
 
@@ -24,10 +25,12 @@ public class MailDispatcher {
   public MailDispatcher(
       JdbcClient jdbc,
       JavaMailSender mail,
+      DemoMailbox demo,
       @Value("${MAIL_FROM:noreply@shiguang.example}") String from,
       @Value("${MAIL_MODE:LOCAL_CAPTURE}") String mode) {
     this.jdbc = jdbc;
     this.mail = mail;
+    this.demo = demo;
     this.from = from;
     this.mode = mode;
   }
@@ -64,12 +67,13 @@ public class MailDispatcher {
         message.setTo(job.recipient());
         message.setSubject(job.subject());
         message.setText(job.body());
-        mail.send(message);
+        boolean external = demo.deliver(job.id(), message);
+        if (!external) mail.send(message);
         jdbc.sql(
                 "UPDATE mail_outbox SET"
                     + " status=:status,sent_at=CURRENT_TIMESTAMP,last_error=NULL,locked_at=NULL"
                     + " WHERE id=:id")
-            .param("status", mode.equals("LOCAL_CAPTURE") ? "CAPTURED" : "SENT")
+            .param("status", !external && mode.equals("LOCAL_CAPTURE") ? "CAPTURED" : "SENT")
             .param("id", job.id())
             .update();
       } catch (Exception error) {
