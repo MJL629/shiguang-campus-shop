@@ -42,6 +42,21 @@ class OrderExpirationTest {
   }
 
   @Test
+  void latePaymentBeforeTheNextCleanupRunCreatesNoReceiptOrMail() {
+    long user = user();
+    cart.add(user, 1, 1);
+    var order = orders.checkout(user, UUID.randomUUID().toString(),
+        new OrderService.Address("Expiry", "expiry@example.test", "13800000000", "Test campus"));
+    jdbc.sql("UPDATE shop_order SET created_at=:created WHERE id=:id")
+        .param("created", LocalDateTime.now().minusMinutes(31))
+        .param("id", order.id()).update();
+    assertThatThrownBy(() -> orders.pay(user, order.id())).hasMessageContaining("409");
+    assertThat(orders.get(user, order.id(), false).paymentReference()).isNull();
+    assertThat(jdbc.sql("SELECT COUNT(*) FROM mail_outbox WHERE order_id=:id")
+        .param("id", order.id()).query(Long.class).single()).isZero();
+  }
+
+  @Test
   void expiredUnpaidOrderReleasesItsReservationExactlyOnce() {
     int before = jdbc.sql("SELECT stock FROM product WHERE id=1").query(Integer.class).single();
     long user = user();

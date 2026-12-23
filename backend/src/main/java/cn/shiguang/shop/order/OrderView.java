@@ -18,6 +18,8 @@ public record OrderView(
     LocalDateTime createdAt,
     LocalDateTime paidAt,
     LocalDateTime shippedAt,
+    LocalDateTime completedAt,
+    String paymentReference,
     boolean sample,
     List<Item> items) {
   public record Item(

@@ -1,5 +1,6 @@
 <!-- AI-assisted order history with Codex. -->
 <script setup>
+import PaymentDialog from "../components/PaymentDialog.vue";
 import { ref, onMounted, computed } from "vue";
 import { request } from "../lib/api";
 import { statuses, money, time, notify } from "../lib/shop";
@@ -10,7 +11,6 @@ const orders = ref([]),
   loading = ref(true),
   busy = ref(false),
   error = ref(""),
-  payment = ref(null),
   confirmDialog = ref(null);
 const pages = computed(() => Math.max(1, Math.ceil(total.value / 8)));
 async function load() {
@@ -44,23 +44,16 @@ async function action(order, name) {
   try {
     await request("/orders/" + order.id + "/" + name, { method: "POST" });
     notify(
-      name === "pay"
-        ? "演示付款成功，未产生实际扣款。"
-        : name === "cancel"
-          ? "订单已取消，库存已恢复。"
-          : "已确认收货，谢谢你的体验。",
+      name === "cancel"
+        ? "订单已取消，库存已恢复。"
+        : "已确认收货，收货确认邮件已进入发送队列。",
     );
-    confirmDialog.value?.close();
     await load();
   } catch (e) {
     notify(e.message, "error");
   } finally {
     busy.value = false;
   }
-}
-function askPay(order) {
-  payment.value = order;
-  confirmDialog.value.showModal();
 }
 onMounted(load);
 </script>
@@ -130,9 +123,15 @@ onMounted(load);
           {{ order.recipientPhone }} · {{ order.shippingAddress }}
         </p>
         <p><span class="muted">通知邮箱</span>{{ order.recipientEmail }}</p>
+        <p v-if="order.paymentReference" class="payment-proof">
+          <span class="muted">模拟付款</span>{{ time(order.paidAt) }} · 凭证 {{ order.paymentReference }}
+        </p>
         <p v-if="order.trackingNumber">
           <span class="muted">演示物流</span>{{ order.trackingNumber }} ·
-          发货通知将发送至订单邮箱
+          {{ time(order.shippedAt) }}
+        </p>
+        <p v-if="order.completedAt">
+          <span class="muted">确认收货</span>{{ time(order.completedAt) }}
         </p>
       </div>
       <div class="order-bottom">
@@ -147,8 +146,8 @@ onMounted(load);
               @click="action(order, 'cancel')"
             >
               取消订单</button
-            ><button class="primary" :disabled="busy" @click="askPay(order)">
-              演示付款
+            ><button class="primary" :disabled="busy" @click="confirmDialog.show(order)">
+              模拟付款
             </button></template
           ><button
             v-if="order.status === 'SHIPPED'"
@@ -186,24 +185,8 @@ onMounted(load);
       下一页
     </button>
   </div>
-  <dialog
-    ref="confirmDialog"
-    class="confirm-dialog"
-    aria-labelledby="pay-title"
-  >
-    <h2 id="pay-title">确认演示付款</h2>
-    <p>
-      订单金额 <strong>¥{{ money(payment?.totalAmount) }}</strong>
-    </p>
-    <p class="muted">
-      此操作仅更新课程演示订单状态，不会扣款，也无需提供银行卡或支付账号。
-    </p>
-    <div class="button-row">
-      <button class="secondary" :disabled="busy" @click="confirmDialog.close()">
-        稍后再说</button
-      ><button class="primary" :disabled="busy" @click="action(payment, 'pay')">
-        {{ busy ? "正在处理…" : "确认演示付款" }}
-      </button>
-    </div>
-  </dialog>
+  <PaymentDialog ref="confirmDialog" @finished="load" />
 </template>
+<style scoped>
+.payment-proof { overflow-wrap: anywhere; }
+</style>

@@ -135,14 +135,16 @@ public class AdminController {
   }
 
   @GetMapping("/stats")
-  public Map<String, Object> stats() {
+  public Map<String, Object> stats(@RequestParam(defaultValue = "false") boolean includeSamples) {
+    // Use the same sample scope for cards, chart, product ranking and status distribution.
+    String filter = includeSamples ? "1=1" : "sample=FALSE";
     var summary =
         jdbc.sql(
                 "SELECT COUNT(*) AS totalOrders,COALESCE(SUM(CASE WHEN status IN"
                     + " ('PAID','SHIPPED','COMPLETED') THEN total_amount ELSE 0 END),0) AS"
                     + " revenue,COALESCE(SUM(CASE WHEN status='PENDING_PAYMENT' THEN 1 ELSE 0"
                     + " END),0) AS pendingPayment,COALESCE(SUM(CASE WHEN status='PAID' THEN 1 ELSE"
-                    + " 0 END),0) AS pendingShipment FROM shop_order")
+                    + " 0 END),0) AS pendingShipment FROM shop_order WHERE " + filter)
             .query()
             .singleRow();
     long products =
@@ -152,7 +154,7 @@ public class AdminController {
     var trend =
         jdbc.sql(
                 "SELECT CAST(paid_at AS DATE) AS day,SUM(total_amount) AS revenue,COUNT(*) AS"
-                    + " orders FROM shop_order WHERE status IN ('PAID','SHIPPED','COMPLETED') AND"
+                    + " orders FROM shop_order WHERE " + filter + " AND status IN ('PAID','SHIPPED','COMPLETED') AND"
                     + " paid_at>=:start GROUP BY CAST(paid_at AS DATE) ORDER BY day")
             .param("start", LocalDate.now().minusDays(13).atStartOfDay())
             .query()
@@ -161,13 +163,13 @@ public class AdminController {
         jdbc.sql(
                 "SELECT i.product_id,i.product_name,SUM(i.quantity) AS"
                     + " units,SUM(i.quantity*i.unit_price) AS revenue FROM order_item i JOIN"
-                    + " shop_order o ON o.id=i.order_id WHERE o.status IN"
+                    + " shop_order o ON o.id=i.order_id WHERE " + (includeSamples ? "" : "o.sample=FALSE AND ") + "o.status IN"
                     + " ('PAID','SHIPPED','COMPLETED') GROUP BY i.product_id,i.product_name ORDER"
                     + " BY revenue DESC LIMIT 6")
             .query()
             .listOfRows();
     var distribution =
-        jdbc.sql("SELECT status,COUNT(*) AS count FROM shop_order GROUP BY status")
+        jdbc.sql("SELECT status,COUNT(*) AS count FROM shop_order WHERE " + filter + " GROUP BY status")
             .query()
             .listOfRows();
     return Map.of(
@@ -189,7 +191,7 @@ public class AdminController {
   public List<Map<String, Object>> mail() {
     return jdbc.sql(
             "SELECT"
-                + " m.id,m.order_id,o.order_number,m.recipient,m.subject,m.body,m.status,m.attempts,m.created_at,m.sent_at,m.last_error"
+                + " m.id,m.order_id,m.event_type,o.order_number,m.recipient,m.subject,m.body,m.status,m.attempts,m.created_at,m.sent_at,m.last_error"
                 + " FROM mail_outbox m JOIN shop_order o ON o.id=m.order_id ORDER BY m.id DESC"
                 + " LIMIT 100")
         .query()

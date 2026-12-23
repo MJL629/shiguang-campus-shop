@@ -1,5 +1,6 @@
 <!-- AI-assisted cart and checkout with Codex. Server validates amounts and stock. -->
 <script setup>
+import PaymentDialog from "../components/PaymentDialog.vue";
 import { ref, computed, onMounted } from "vue";
 import { request } from "../lib/api";
 import { shop, refreshCart, notify, navigate, money } from "../lib/shop";
@@ -7,6 +8,7 @@ const cart = ref({ items: [], totalAmount: 0, quantity: 0 }),
   loading = ref(true),
   busy = ref(false),
   error = ref("");
+const payment = ref(null);
 const checkoutKey = ref(crypto.randomUUID());
 const address = ref({
   recipientName: shop.user?.displayName || "",
@@ -64,27 +66,22 @@ async function checkout(event) {
   if (busy.value || !validCart.value) return;
   busy.value = true;
   error.value = "";
-  let order;
+  const payNow = event.submitter?.value === "pay";
   try {
-    order = await request("/orders", {
+    const order = await request("/orders", {
       method: "POST",
       headers: { "Idempotency-Key": checkoutKey.value },
       body: address.value,
     });
     shop.cartQuantity = 0;
-    if (event.submitter?.value === "pay") {
-      await request("/orders/" + order.id + "/pay", { method: "POST" });
-      notify("演示付款成功，订单已进入待发货。未产生实际扣款。");
-    } else notify("订单已创建，可在订单页完成演示付款。");
-    navigate("/orders");
-  } catch (e) {
-    if (order) {
-      notify("订单已创建，付款暂未完成，请在订单页继续。", "error");
+    if (payNow) payment.value.show(order);
+    else {
+      notify("订单已创建，可在订单页完成模拟付款。");
       navigate("/orders");
-    } else {
-      error.value = e.message;
-      await load();
     }
+  } catch (e) {
+    error.value = e.message;
+    await load();
   } finally {
     busy.value = false;
   }
@@ -177,7 +174,7 @@ onMounted(load);
             required
             type="email"
             maxlength="254"
-            placeholder="接收发货确认邮件" /></label
+            placeholder="接收付款、发货与收货通知" /></label
         ><label
           >联系电话<input
             v-model="address.recipientPhone"
@@ -202,7 +199,7 @@ onMounted(load);
           <span>合计</span><strong>¥{{ money(cart.totalAmount) }}</strong>
         </div>
         <p class="demo-notice">
-          演示付款不会产生实际扣款，订单不产生真实物流。请勿填写敏感资料。
+          模拟付款不会产生实际扣款，订单不产生真实物流。请勿填写敏感资料。
         </p>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p>
         <button
@@ -211,7 +208,7 @@ onMounted(load);
           value="pay"
           :disabled="busy || !validCart"
         >
-          {{ busy ? "正在提交…" : "创建订单并演示付款" }} <span>↗</span></button
+          {{ busy ? "正在提交…" : "提交订单并模拟付款" }} <span>↗</span></button
         ><button
           class="secondary wide"
           type="submit"
@@ -226,4 +223,5 @@ onMounted(load);
   <div v-if="error && !cart.items.length" class="state" role="alert">
     {{ error }}<button @click="load">重新加载</button>
   </div>
+  <PaymentDialog ref="payment" @finished="navigate('/orders')" />
 </template>

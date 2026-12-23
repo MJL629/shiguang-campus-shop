@@ -1,8 +1,11 @@
 <!-- AI-assisted management UI with Codex. Data comes from role-protected admin endpoints. -->
 <script setup>
+import CustomersView from "./CustomersView.vue";
 import { ref, computed, onMounted } from "vue";
 import { request } from "../lib/api";
 import { notify, money, statuses, time } from "../lib/shop";
+const customers = ref(null);
+const includeSamples = ref(false);
 const tab = ref("overview"),
   stats = ref(null),
   products = ref([]),
@@ -52,10 +55,11 @@ const trend = computed(() => {
   }));
 });
 async function load() {
+  if (tab.value === "customers" && customers.value) return customers.value.refresh();
   loading.value = true;
   error.value = "";
   try {
-    if (tab.value === "overview") stats.value = await request("/admin/stats");
+    if (tab.value === "overview") stats.value = await request("/admin/stats?includeSamples=" + includeSamples.value);
     if (tab.value === "products") {
       const data = await request(
         "/admin/products?" +
@@ -193,7 +197,8 @@ onMounted(load);
         { id: 'overview', name: '经营概览' },
         { id: 'products', name: '商品目录' },
         { id: 'orders', name: '订单管理' },
-        { id: 'mail', name: '发货邮件' },
+        { id: 'customers', name: '客户管理' },
+        { id: 'mail', name: '订单邮件' },
       ]"
       :key="item.id"
       :class="{ active: tab === item.id }"
@@ -207,7 +212,15 @@ onMounted(load);
     <p>{{ error }}</p>
     <button @click="load">重新加载</button>
   </div>
+  <CustomersView v-else-if="tab === 'customers'" ref="customers" />
   <section v-else-if="tab === 'overview' && stats" class="dashboard">
+    <div class="admin-toolbar">
+      <label class="report-scope">
+        <input type="checkbox" v-model="includeSamples" @change="load" />
+        计入预置演示订单
+      </label>
+      <span class="muted">{{ includeSamples ? "当前展示全部订单" : "当前仅统计顾客自行提交的订单" }}</span>
+    </div>
     <div class="metric-grid">
       <article>
         <span>已付款销售额</span
@@ -306,7 +319,7 @@ onMounted(load);
       </article>
     </div>
     <div class="dashboard-note">
-      统计包含预置演示订单与本次体验订单；价格与付款均为课程演示，不代表真实经营收入。
+      销售额仅计已付款订单。价格与付款均为课程模拟，不代表真实经营收入。
     </div>
   </section>
   <section v-else-if="tab === 'products'">
@@ -445,7 +458,7 @@ onMounted(load);
             发货并通知 ↗</button
           ><span v-else class="muted">{{
             order.status === "PENDING_PAYMENT"
-              ? "等待顾客完成演示付款"
+              ? "等待顾客完成模拟付款"
               : "当前无需发货操作"
           }}</span>
         </div>
@@ -511,7 +524,7 @@ onMounted(load);
         </tbody>
       </table>
       <p v-if="!mails.length" class="mini-empty">
-        发出第一笔订单后，这里会出现确认邮件。
+        模拟付款、发货和确认收货后，这里会出现相应的邮件。
       </p>
     </div>
   </section>
@@ -636,7 +649,7 @@ onMounted(load);
   </dialog>
   <dialog ref="mailDialog" class="mail-dialog" aria-labelledby="mail-title">
     <div class="dialog-top">
-      <h2 id="mail-title">发货确认邮件</h2>
+      <h2 id="mail-title">订单通知邮件</h2>
       <button class="close" aria-label="关闭邮件" @click="mailDialog.close()">
         ×
       </button>
@@ -657,3 +670,8 @@ onMounted(load);
     </div>
   </dialog>
 </template>
+
+<style scoped>
+.report-scope { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
+.report-scope input { width: 16px; height: 16px; accent-color: #385b42; }
+</style>

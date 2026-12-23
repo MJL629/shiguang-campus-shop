@@ -123,7 +123,7 @@ async function submit() {
             type="email"
             maxlength="254"
             autocomplete="email"
-            placeholder="用于接收发货通知" /></label
+            placeholder="用于接收订单通知" /></label
         ><label
           >密码<input
             v-model="form.password"
@@ -145,7 +145,7 @@ async function submit() {
         </button>
       </form>
       <p class="fineprint">
-        课程演示商城，无实际扣款或物流。请勿填写敏感个人资料。
+        课程模拟商城，无实际扣款或物流。登录后，店铺会记录商品详情浏览和购买信息。请使用虚构的测试资料。
       </p>
     </div>
   </dialog>

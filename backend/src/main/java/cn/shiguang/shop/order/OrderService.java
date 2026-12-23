@@ -15,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class OrderService {
+  static final int RESERVATION_MINUTES = 30;
   private final JdbcClient jdbc;
   private final CartService cart;
 
@@ -22,6 +23,11 @@ public class OrderService {
     this.jdbc = jdbc;
     this.cart = cart;
   }
+
+  private static final String SELECT_ORDER = """
+      SELECT shop_order.*,
+        (SELECT reference_number FROM payment_record p WHERE p.order_id=shop_order.id) AS payment_reference
+      """;
 
   public record OrderRow(
       long id,
@@ -37,6 +43,8 @@ public class OrderService {
       LocalDateTime createdAt,
       LocalDateTime paidAt,
       LocalDateTime shippedAt,
+      LocalDateTime completedAt,
+      String paymentReference,
       boolean sample) {}
 
   public record Address(
@@ -120,7 +128,7 @@ public class OrderService {
     List<OrderView> items =
         jdbc
             .sql(
-                "SELECT *"
+                SELECT_ORDER
                     + filter
                     + " ORDER BY created_at DESC,id DESC LIMIT :limit OFFSET :offset")
             .param("admin", admin)
@@ -142,7 +150,7 @@ public class OrderService {
 
   private OrderRow row(long userId, long id, boolean admin, boolean lock) {
     return jdbc.sql(
-            "SELECT * FROM shop_order WHERE id=:id AND (:admin=TRUE OR user_id=:user)"
+            SELECT_ORDER + " FROM shop_order WHERE id=:id AND (:admin=TRUE OR user_id=:user)"
                 + (lock ? " FOR UPDATE" : ""))
         .param("id", id)
         .param("admin", admin)
@@ -173,6 +181,8 @@ public class OrderService {
         row.createdAt(),
         row.paidAt(),
         row.shippedAt(),
+        row.completedAt(),
+        row.paymentReference(),
         row.sample(),
         items);
   }
@@ -182,16 +192,20 @@ public class OrderService {
     OrderRow order = row(userId, id, false, true);
     if (List.of("PAID", "SHIPPED", "COMPLETED").contains(order.status())) return view(order);
     require(order, "PENDING_PAYMENT");
+    // The scheduler runs once a minute. Reject late payments even between two scans.
+    if (expired(order)) throw fail(HttpStatus.CONFLICT, "订单已超过付款时限，请重新下单");
+    String reference = "DEMO-" + UUID.randomUUID();
     jdbc.sql(
             "INSERT INTO payment_record(order_id,reference_number,amount,method) VALUES"
                 + " (:id,:reference,:amount,'DEMO')")
         .param("id", id)
-        .param("reference", "DEMO-" + UUID.randomUUID())
+        .param("reference", reference)
         .param("amount", order.totalAmount())
         .update();
     jdbc.sql("UPDATE shop_order SET status='PAID',paid_at=CURRENT_TIMESTAMP WHERE id=:id")
         .param("id", id)
         .update();
+    enqueue(order, "PAID", "模拟付款成功", "付款凭证：" + reference + "\n商家将为你安排发货。");
     return get(userId, id, false);
   }
 
@@ -217,6 +231,7 @@ public class OrderService {
     jdbc.sql("UPDATE shop_order SET status='COMPLETED',completed_at=CURRENT_TIMESTAMP WHERE id=:id")
         .param("id", id)
         .update();
+    enqueue(order, "COMPLETED", "确认收货", "你已确认收货，订单已完成。感谢你的体验。");
     return get(userId, id, false);
   }
 
@@ -231,34 +246,36 @@ public class OrderService {
         .param("id", id)
         .param("tracking", tracking)
         .update();
-    String body =
-        "你好，"
-            + order.recipientName()
-            + "：\n\n你的拾光小铺订单 "
-            + order.orderNumber()
-            + " 已发货。\n物流单号："
-            + tracking
-            + "\n订单金额：¥"
-            + order.totalAmount()
-            + "\n\n这是课程演示订单，不产生实际物流或扣款。\n感谢你的体验。";
-    // Transactional outbox: shipping and the notification job commit together.
-    jdbc.sql(
-            "INSERT INTO mail_outbox(order_id,recipient,subject,body) VALUES"
-                + " (:order,:recipient,:subject,:body)")
-        .param("order", id)
+    enqueue(order, "SHIPPED", "发货确认", "物流单号：" + tracking + "\n收到商品后，请在我的订单中确认收货。");
+    return get(0, id, true);
+  }
+
+  // Commit notification and state transition together. A unique order/event pair guards retries.
+  private void enqueue(OrderRow order, String event, String title, String detail) {
+    String body = "你好，" + order.recipientName() + "：\n\n订单号：" + order.orderNumber()
+        + "\n订单金额：¥" + order.totalAmount().toPlainString() + "\n" + detail
+        + "\n\n这是拾光小铺课程模拟订单，不产生实际扣款或物流。";
+    jdbc.sql("""
+            INSERT INTO mail_outbox(order_id,event_type,recipient,subject,body)
+            VALUES (:order,:event,:recipient,:subject,:body)
+            """)
+        .param("order", order.id())
+        .param("event", event)
         .param("recipient", order.recipientEmail())
-        .param("subject", "拾光小铺发货确认 · " + order.orderNumber())
+        .param("subject", "拾光小铺 · " + title + " · " + order.orderNumber())
         .param("body", body)
         .update();
-    return get(0, id, true);
   }
 
   @Transactional
   public void expire(long id) {
     OrderRow order = row(0, id, true, true);
-    if (order.status().equals("PENDING_PAYMENT")
-        && order.createdAt().isBefore(LocalDateTime.now().minusMinutes(30)))
+    if (order.status().equals("PENDING_PAYMENT") && expired(order))
       cancel(order.userId(), id);
+  }
+
+  private boolean expired(OrderRow order) {
+    return !order.createdAt().plusMinutes(RESERVATION_MINUTES).isAfter(LocalDateTime.now());
   }
 
   private void require(OrderRow order, String expected) {

@@ -1,7 +1,8 @@
 <!-- AI-assisted implementation with Codex. Product content is loaded from Spring Boot/MySQL. -->
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from "vue";
-import { addToCart } from "./lib/shop";
+import { request as apiRequest } from "./lib/api";
+import { shop, addToCart } from "./lib/shop";
 async function addSelected() {
   dialog.value.close();
   await addToCart(selected.value.id);
@@ -83,7 +84,12 @@ async function showProduct(id) {
   try {
     selected.value = await readJson("/api/products/" + id, request.signal);
     await nextTick();
+    if (request !== detailRequest || !dialog.value) return;
     if (!dialog.value.open) dialog.value.showModal();
+    if (shop.user?.role === "CUSTOMER") {
+      // Recording a visit must not hold up browsing or checkout.
+      apiRequest("/products/" + id + "/views", { method: "POST" }).catch(() => {});
+    }
   } catch (e) {
     if (e.name !== "AbortError") detailError.value = e.message;
   }

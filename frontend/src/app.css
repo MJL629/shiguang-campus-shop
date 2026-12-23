@@ -1132,9 +1132,12 @@ td > strong {
     white-space: nowrap;
   }
   .admin-tabs {
-    gap: 24px;
+    justify-content: space-between;
+    gap: 8px;
+    overflow-x: auto;
   }
   .admin-tabs button {
+    white-space: nowrap;
     font-size: 12px;
   }
   .admin-toolbar {
