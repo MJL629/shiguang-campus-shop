@@ -2,6 +2,7 @@
 """Install official portable development tools under .local without changing system settings."""
 from pathlib import Path
 import base64, concurrent.futures, hashlib, json, tarfile, time, urllib.request, zipfile
+from http.client import IncompleteRead
 ROOT=Path(__file__).resolve().parents[1]/'.local'
 ROOT.mkdir(exist_ok=True)
 PACKAGES=[
@@ -20,15 +21,30 @@ def download(url,target):
     offsets=list(range(0,total,step))
     def part(start):
         end=min(total-1,start+step-1);path=parts/str(start)
-        if path.exists() and path.stat().st_size==end-start+1:return
-        for attempt in range(5):
+        size=end-start+1
+        saved=path.stat().st_size if path.exists() else 0
+        if saved==size:return
+        if saved>size:saved=0
+        for attempt in range(10):
             try:
-                with request(url,{'Range':f'bytes={start}-{end}'}) as response:data=response.read();assert response.status==206
-                assert len(data)==end-start+1;path.write_bytes(data);return
+                offset=start+saved
+                # Allow overlap when retrying a short tail, but keep exactly the requested bytes.
+                upper=min(total-1,max(end,offset+256*1024-1))
+                with request(url,{'Range':f'bytes={offset}-{upper}'}) as response:
+                    if response.status!=206 or response.headers.get('Content-Range')!=f'bytes {offset}-{upper}/{total}':
+                        raise IOError(f'Unexpected range from {url}')
+                    try:data=response.read()
+                    except IncompleteRead as interrupted:data=interrupted.partial
+                data=data[:size-saved]
+                if not data:raise IOError('Unexpected download length')
+                with path.open('ab' if saved else 'wb') as output:output.write(data)
+                saved+=len(data)
+                if saved==size:return
             except Exception:
-                if attempt==4:raise
+                if attempt==9:raise
                 time.sleep(1+attempt)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(part,offsets))
+        raise IOError(f'Incomplete download at {start+saved}')
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:list(pool.map(part,offsets))
     with target.open('wb') as output:
         for offset in offsets:output.write((parts/str(offset)).read_bytes())
 def install(item):
@@ -47,10 +63,11 @@ if __name__=='__main__':
     pnpm=ROOT/'pnpm'
     if not pnpm.exists():
         with request('https://registry.npmjs.org/pnpm/11.25.0') as response:metadata=json.load(response)
-        with request(metadata['dist']['tarball']) as response:content=response.read()
+        archive=ROOT/'pnpm.tgz';download(metadata['dist']['tarball'],archive)
+        content=archive.read_bytes()
         expected=metadata['dist']['integrity'].split('-',1)[1]
         assert base64.b64encode(hashlib.sha512(content).digest()).decode()==expected
-        archive=ROOT/'pnpm.tgz';archive.write_bytes(content);pnpm.mkdir()
+        pnpm.mkdir()
         with tarfile.open(archive) as source:
             for member in source.getmembers():
                 destination=(pnpm/member.name).resolve()

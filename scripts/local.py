@@ -38,6 +38,9 @@ def environment(t, config):
     env['DEMO_ADMIN_PASSWORD'] = config['adminPassword']
     env['DEMO_CUSTOMER_PASSWORD'] = config['customerPassword']
     env['DEMO_SEED_ORDERS'] = 'true'
+    # The local launcher always targets the project capture service, even on an SMTP-configured PC.
+    env.update(MAIL_MODE='LOCAL_CAPTURE', MAIL_HOST='127.0.0.1', MAIL_PORT='11025',
+               MAIL_USERNAME='', MAIL_PASSWORD='', MAIL_AUTH='false', MAIL_STARTTLS='false')
     return env
 
 def run(command, **kwargs):
